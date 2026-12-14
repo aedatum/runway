@@ -100,6 +100,7 @@ See [.env.example](.env.example) for the full annotated list. Summary:
 | `DB_PATH` | `./data/runway.db` | SQLite path — keep outside the checkout in production |
 | `REPOS_ROOT` | `./data/repos` | where repos are cloned |
 | `SECRETS_FILE` | empty | act `--secret-file`; optional |
+| `RUNWAY_LOG_PUBLIC_NAMES` | empty | Comma-separated `::set-env::` / `::set-output::` names whose values stay readable in stored logs. Every other value is stored and served as `***` (booleans and integers up to 6 digits stay readable). A secret-looking name (TOKEN, PASSWORD, SECRET, ...) is masked even if listed. Read at start-up. |
 | `ADMIN_PASSWORD` | `runway` | first-boot admin seed only |
 | `ACT_PLATFORM_MAPPINGS` | `ubuntu-latest=catthehacker/ubuntu:act-22.04,…` | runner-label → image mappings (comma-separated in .env, one per line in the UI) |
 | `ACT_CONTAINER_OPTIONS` | empty | extra docker options for job containers (mounts etc.) |

@@ -46,3 +46,14 @@ purpose**, not a vulnerability. The boundaries you should understand:
 - Use per-repo deploy keys with read-only access instead of account-wide SSH
   keys.
 - Keep `act`, Docker, and the runner images up to date.
+
+## Log masking and `::add-mask::`
+
+act prints a step's `::add-mask::` line as `***`, so Runway never learns the
+masked value, and under Runway act's own masks were not applied to the
+`::set-env::` / `::set-output::` lines it writes (seen 2026-12: a 1Password
+value written to `GITHUB_ENV` after `::add-mask::` was stored in clear). Runway
+therefore masks every `::set-env::` / `::set-output::` value, on write and on
+read, unless its name is listed in `RUNWAY_LOG_PUBLIC_NAMES`. A secret that a
+step echoes some other way is still only caught by the known-value, PEM, URL
+and token rules: do not print secrets.
