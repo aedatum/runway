@@ -54,6 +54,10 @@ masked value, and under Runway act's own masks were not applied to the
 `::set-env::` / `::set-output::` lines it writes (seen 2026-12: a 1Password
 value written to `GITHUB_ENV` after `::add-mask::` was stored in clear). Runway
 therefore masks every `::set-env::` / `::set-output::` value, on write and on
-read, unless its name is listed in `RUNWAY_LOG_PUBLIC_NAMES`. A secret that a
-step echoes some other way is still only caught by the known-value, PEM, URL
+read, unless its name is listed in `RUNWAY_LOG_PUBLIC_NAMES`. Every line of a multi-line value is masked, even
+when its first line is trivial, until the next line of the same job. Masking
+many values also masks those strings wherever they recur in the log (for
+example `connect` inside `connected`): list readable names to avoid that. A
+secret that a step echoes some other way, or prints before its `::set-env::`
+line, is still only caught by the known-value, PEM, URL
 and token rules: do not print secrets.

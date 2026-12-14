@@ -82,3 +82,53 @@ func TestParsePublicNames(t *testing.T) {
 		t.Errorf("unexpected %v", got)
 	}
 }
+
+// Review of #5: a trivial first line must not end masking of the value's later lines.
+func TestTrivialFirstLineStillMasksContinuation(t *testing.T) {
+	SetPublicNames(nil)
+	for _, first := range []string{"true", "1", "123456"} {
+		r := New(nil)
+		got := feed(r,
+			"[D/d]   ⚙  ::set-env:: CONFIG="+first,
+			"user=admin",
+			"password=Hunter2Hunter2",
+			"[D/d]   ✅  Success - Fetch [1s]",
+		)
+		mustNotContain(t, got, "admin", "Hunter2Hunter2")
+		if !strings.HasSuffix(got[0], "CONFIG="+first) {
+			t.Fatalf("trivial first line may stay readable, got %q", got[0])
+		}
+		if got[3] != "[D/d]   ✅  Success - Fetch [1s]" {
+			t.Fatalf("job line after the value must pass through, got %q", got[3])
+		}
+	}
+}
+
+// Review of #5: names with characters outside [A-Za-z0-9_-] (dots) are values too.
+func TestDottedNameMasked(t *testing.T) {
+	SetPublicNames(nil)
+	got := New(nil).Line("[W/j]   ⚙  ::set-env:: K.X=SuperSecretValue9")
+	if strings.Contains(got, "SuperSecretValue9") || !strings.HasSuffix(got, "K.X=***") {
+		t.Fatalf("dotted name leaked: %q", got)
+	}
+	got = New(nil).Line("[W/j]   ⚙  ::set-output:: a.b/c=SuperSecretValue9")
+	if strings.Contains(got, "SuperSecretValue9") {
+		t.Fatalf("odd name leaked: %q", got)
+	}
+}
+
+// Review of #5: a continuation line that looks like another job's prefix must not end masking.
+func TestFakeJobPrefixInValueDoesNotEndMasking(t *testing.T) {
+	SetPublicNames(nil)
+	r := New(nil)
+	got := feed(r,
+		"[D/d]   ⚙  ::set-env:: BLOB=",
+		"[a/b] header",
+		"tail-Secr3tValue",
+		"[D/d]   ✅  Success - Fetch [1s]",
+	)
+	mustNotContain(t, got, "header", "tail-Secr3tValue")
+	if got[3] != "[D/d]   ✅  Success - Fetch [1s]" {
+		t.Fatalf("own job line must end masking, got %q", got[3])
+	}
+}

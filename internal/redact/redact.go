@@ -33,7 +33,9 @@ var (
 	addMaskRe = regexp.MustCompile(`::add-mask::(.*)$`)
 	// act logs every GITHUB_ENV / GITHUB_OUTPUT write as
 	// "⚙  ::set-env:: NAME=value" / "::set-output:: name=value".
-	setEnvRe = regexp.MustCompile(`(::set-(?:env|output)::\s*)([A-Za-z_][A-Za-z0-9_-]*)=(.*)$`)
+	// The name is anything up to the first '=' (dots included): default-deny
+	// must not depend on the name's shape.
+	setEnvRe = regexp.MustCompile(`(::set-(?:env|output)::\s*)([^\s=]+)=(.*)$`)
 	// strongName always marks a secret; weakName does unless publicName also
 	// matches (R2_ACCESS_KEY_ID, BETTER_AUTH_URL, SSH_PUBLIC_KEY ...).
 	strongName = regexp.MustCompile(`(?i)(secret|token|pass(w|$|_)|private|credential|dsn|database_url|db_url|cookie|jwt|signing)`)
@@ -134,9 +136,13 @@ func maskSetValue(name, value string) bool {
 type Redactor struct {
 	values []string // longest first
 	inPEM  bool
-	// inSecretEnv is set after a secret-named ::set-env:: line: act prints the
+	// inSecretEnv is set after a non-public ::set-env:: line: act prints the
 	// remaining lines of a multi-line value without a [job] prefix.
 	inSecretEnv bool
+	// envJob is the "[Workflow/Job]" prefix of that line; only a line with
+	// the same prefix ends the value (a value line that merely looks like a
+	// prefix does not). Empty: any prefix ends it.
+	envJob string
 }
 
 // New returns a Redactor that also replaces the given known secret values.
@@ -213,7 +219,7 @@ func (r *Redactor) line(s string) string {
 	}
 
 	if r.inSecretEnv {
-		if jobPrefixRe.MatchString(s) {
+		if r.endsValue(s) {
 			r.inSecretEnv = false
 		} else {
 			return Mask
@@ -226,11 +232,16 @@ func (r *Redactor) line(s string) string {
 		}
 	}
 
-	if m := setEnvRe.FindStringSubmatch(s); m != nil && maskSetValue(m[2], m[3]) {
-		// Remember the value so later echoes of it are masked too.
-		r.add(m[3])
-		s = setEnvRe.ReplaceAllString(s, "${1}${2}="+Mask)
+	if m := setEnvRe.FindStringSubmatch(s); m != nil && !isPublicName(m[2]) {
+		if maskSetValue(m[2], m[3]) {
+			// Remember the value so later echoes of it are masked too.
+			r.add(m[3])
+			s = setEnvRe.ReplaceAllString(s, "${1}${2}="+Mask)
+		}
+		// Even when the first line is trivial ("true", "1") or already
+		// masked, the value's later lines are masked: they are part of it.
 		r.inSecretEnv = true
+		r.envJob = strings.TrimSpace(jobPrefixRe.FindString(s))
 	}
 
 	switch {
@@ -253,6 +264,15 @@ func (r *Redactor) line(s string) string {
 		s = re.ReplaceAllString(s, Mask)
 	}
 	return s
+}
+
+// endsValue reports whether s starts a new act line, ending a multi-line
+// ::set-env:: value.
+func (r *Redactor) endsValue(s string) bool {
+	if r.envJob == "" {
+		return jobPrefixRe.MatchString(s)
+	}
+	return strings.HasPrefix(strings.TrimLeft(s, " \t"), r.envJob)
 }
 
 // String redacts a standalone message with a fresh Redactor (no known values).
