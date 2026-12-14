@@ -6,18 +6,20 @@
 // GITHUB_ENV that act echoes back as `::set-env:: NAME=value`, a DSN rewritten
 // after it was masked) would be stored and served by the logs API. A Redactor
 // is the last line of defence: it replaces with *** every known secret value,
-// every value registered through ::add-mask::, secret-named ::set-env:: /
-// ::set-output:: values, PEM private-key bodies, URL passwords and well-known
+// every value registered through ::add-mask::, every ::set-env:: /
+// ::set-output:: value whose name is not listed public, PEM private-key bodies, URL passwords and well-known
 // token formats.
 package redact
 
 import (
 	"encoding/base64"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Mask is what every redacted value is replaced with (GitHub's convention).
@@ -31,7 +33,9 @@ var (
 	addMaskRe = regexp.MustCompile(`::add-mask::(.*)$`)
 	// act logs every GITHUB_ENV / GITHUB_OUTPUT write as
 	// "⚙  ::set-env:: NAME=value" / "::set-output:: name=value".
-	setEnvRe = regexp.MustCompile(`(::set-(?:env|output)::\s*)([A-Za-z_][A-Za-z0-9_-]*)=(.*)$`)
+	// The name is anything up to the first '=' (dots included): default-deny
+	// must not depend on the name's shape.
+	setEnvRe = regexp.MustCompile(`(::set-(?:env|output)::\s*)([^\s=]+)=(.*)$`)
 	// strongName always marks a secret; weakName does unless publicName also
 	// matches (R2_ACCESS_KEY_ID, BETTER_AUTH_URL, SSH_PUBLIC_KEY ...).
 	strongName = regexp.MustCompile(`(?i)(secret|token|pass(w|$|_)|private|credential|dsn|database_url|db_url|cookie|jwt|signing)`)
@@ -77,14 +81,68 @@ var (
 	ansiRe      = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 )
 
+// trivialValue is a value that is never a secret: a boolean word or a short
+// integer. Empty is NOT trivial: act prints a multi-line value that starts with
+// a newline as "NAME=" followed by the value's lines.
+var trivialValue = regexp.MustCompile(`^(?i:true|false|yes|no|on|off)$|^[0-9]{1,6}$`)
+
+// publicNames lists ::set-env:: / ::set-output:: names whose values stay
+// readable. Every other value is masked (IO-232, item 225): act prints ::add-mask:: as
+// "***", so Runway never learns a masked value, and act does not apply its own
+// masks to these lines under Runway. Set at start-up from
+// RUNWAY_LOG_PUBLIC_NAMES (comma-separated, exact names).
+var (
+	publicMu    sync.RWMutex
+	publicNames = parsePublicNames(os.Getenv("RUNWAY_LOG_PUBLIC_NAMES"))
+	nameRe      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
+)
+
+func parsePublicNames(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range strings.Split(s, ",") {
+		n = strings.TrimSpace(n)
+		if nameRe.MatchString(n) {
+			out[n] = true
+		}
+	}
+	return out
+}
+
+// SetPublicNames replaces the public-name list (tests and configuration).
+func SetPublicNames(names []string) {
+	publicMu.Lock()
+	defer publicMu.Unlock()
+	publicNames = parsePublicNames(strings.Join(names, ","))
+}
+
+func isPublicName(name string) bool {
+	publicMu.RLock()
+	defer publicMu.RUnlock()
+	return publicNames[name] && !isSecretName(name)
+}
+
+// maskSetValue reports whether a ::set-env:: / ::set-output:: value must be
+// masked: always, unless the name is listed public or the value is trivial.
+func maskSetValue(name, value string) bool {
+	v := strings.TrimSpace(value)
+	if v == Mask || isPublicName(name) {
+		return false
+	}
+	return !trivialValue.MatchString(v)
+}
+
 // Redactor is stateful (PEM blocks and multi-line ::set-env:: values span
 // lines), so use one per log stream. It is not safe for concurrent use.
 type Redactor struct {
 	values []string // longest first
 	inPEM  bool
-	// inSecretEnv is set after a secret-named ::set-env:: line: act prints the
+	// inSecretEnv is set after a non-public ::set-env:: line: act prints the
 	// remaining lines of a multi-line value without a [job] prefix.
 	inSecretEnv bool
+	// envJob is the "[Workflow/Job]" prefix of that line; only a line with
+	// the same prefix ends the value (a value line that merely looks like a
+	// prefix does not). Empty: any prefix ends it.
+	envJob string
 }
 
 // New returns a Redactor that also replaces the given known secret values.
@@ -161,7 +219,7 @@ func (r *Redactor) line(s string) string {
 	}
 
 	if r.inSecretEnv {
-		if jobPrefixRe.MatchString(s) {
+		if r.endsValue(s) {
 			r.inSecretEnv = false
 		} else {
 			return Mask
@@ -174,11 +232,16 @@ func (r *Redactor) line(s string) string {
 		}
 	}
 
-	if m := setEnvRe.FindStringSubmatch(s); m != nil && isSecretName(m[2]) {
-		// Remember the value so later echoes of it are masked too.
-		r.add(m[3])
-		s = setEnvRe.ReplaceAllString(s, "${1}${2}="+Mask)
+	if m := setEnvRe.FindStringSubmatch(s); m != nil && !isPublicName(m[2]) {
+		if maskSetValue(m[2], m[3]) {
+			// Remember the value so later echoes of it are masked too.
+			r.add(m[3])
+			s = setEnvRe.ReplaceAllString(s, "${1}${2}="+Mask)
+		}
+		// Even when the first line is trivial ("true", "1") or already
+		// masked, the value's later lines are masked: they are part of it.
 		r.inSecretEnv = true
+		r.envJob = strings.TrimSpace(jobPrefixRe.FindString(s))
 	}
 
 	switch {
@@ -201,6 +264,15 @@ func (r *Redactor) line(s string) string {
 		s = re.ReplaceAllString(s, Mask)
 	}
 	return s
+}
+
+// endsValue reports whether s starts a new act line, ending a multi-line
+// ::set-env:: value.
+func (r *Redactor) endsValue(s string) bool {
+	if r.envJob == "" {
+		return jobPrefixRe.MatchString(s)
+	}
+	return strings.HasPrefix(strings.TrimLeft(s, " \t"), r.envJob)
 }
 
 // String redacts a standalone message with a fresh Redactor (no known values).

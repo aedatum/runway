@@ -61,6 +61,8 @@ func TestAddMaskRegistersValue(t *testing.T) {
 }
 
 func TestSetEnvSecretNameMasked(t *testing.T) {
+	SetPublicNames([]string{"BETTER_AUTH_URL", "ansible_user"})
+	defer SetPublicNames(nil)
 	r := New(nil)
 	fake := strings.Repeat("ab12", 4)
 	got := feed(r,
@@ -73,11 +75,16 @@ func TestSetEnvSecretNameMasked(t *testing.T) {
 	if !strings.HasSuffix(got[0], "R2_SECRET_ACCESS_KEY=***") {
 		t.Fatalf("got %q", got[0])
 	}
+	// Readable only because they are listed public (IO-232, item 225: no name heuristic).
 	if !strings.HasSuffix(got[2], "BETTER_AUTH_URL=https://example.test") {
-		t.Fatalf("public URL should stay readable, got %q", got[2])
+		t.Fatalf("listed public URL should stay readable, got %q", got[2])
 	}
 	if !strings.HasSuffix(got[3], "ansible_user=deploy") {
-		t.Fatalf("non-secret output should stay readable, got %q", got[3])
+		t.Fatalf("listed public output should stay readable, got %q", got[3])
+	}
+	SetPublicNames(nil)
+	if out := New(nil).Line("[D/D]   ⚙  ::set-env:: BETTER_AUTH_URL=https://example.test"); !strings.HasSuffix(out, "BETTER_AUTH_URL=***") {
+		t.Fatalf("unlisted value must be masked, got %q", out)
 	}
 }
 
