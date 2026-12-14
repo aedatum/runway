@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// IO-225: act prints "::add-mask::" itself as "***", so Runway never learns a
+// IO-232, item 225: act prints "::add-mask::" itself as "***", so Runway never learns a
 // masked value; and act's own masking is not applied to the ::set-env:: /
 // ::set-output:: lines it writes under Runway (terraform-grafana runs 853-874
 // stored GRAFANA_WATCHDOG_HEARTBEAT_URL in clear; provision run 891 the

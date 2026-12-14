@@ -85,7 +85,7 @@ var (
 var trivialValue = regexp.MustCompile(`^(?i:true|false|yes|no|on|off)$|^[0-9]{1,6}$`)
 
 // publicNames lists ::set-env:: / ::set-output:: names whose values stay
-// readable. Every other value is masked (IO-225): act prints ::add-mask:: as
+// readable. Every other value is masked (IO-232, item 225): act prints ::add-mask:: as
 // "***", so Runway never learns a masked value, and act does not apply its own
 // masks to these lines under Runway. Set at start-up from
 // RUNWAY_LOG_PUBLIC_NAMES (comma-separated, exact names).

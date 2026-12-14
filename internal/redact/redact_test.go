@@ -75,7 +75,7 @@ func TestSetEnvSecretNameMasked(t *testing.T) {
 	if !strings.HasSuffix(got[0], "R2_SECRET_ACCESS_KEY=***") {
 		t.Fatalf("got %q", got[0])
 	}
-	// Readable only because they are listed public (IO-225: no name heuristic).
+	// Readable only because they are listed public (IO-232, item 225: no name heuristic).
 	if !strings.HasSuffix(got[2], "BETTER_AUTH_URL=https://example.test") {
 		t.Fatalf("listed public URL should stay readable, got %q", got[2])
 	}
