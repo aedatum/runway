@@ -3,7 +3,7 @@ module github.com/LogicalSapien/runway
 go 1.25.0
 
 require (
-	github.com/docker/docker v26.1.4+incompatible
+	github.com/docker/docker v26.1.5+incompatible
 	github.com/mattn/go-sqlite3 v1.14.22
 	golang.org/x/crypto v0.53.0
 )
