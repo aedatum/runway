@@ -12,10 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/events"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/events"
+	"github.com/moby/moby/client"
 
 	dbpkg "github.com/LogicalSapien/runway/internal/db"
 	"github.com/LogicalSapien/runway/internal/redact"
@@ -28,7 +26,7 @@ type DockerWatcher struct {
 }
 
 func NewDockerWatcher(db *sql.DB) (*DockerWatcher, error) {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return nil, fmt.Errorf("docker client: %w", err)
 	}
@@ -74,12 +72,9 @@ func (w *DockerWatcher) Watch(ctx context.Context) {
 }
 
 func (w *DockerWatcher) watch(ctx context.Context) error {
-	f := filters.NewArgs()
-	f.Add("type", "container")
-	f.Add("event", "start")
-	f.Add("event", "die")
+	f := client.Filters{}.Add("type", "container").Add("event", "start", "die")
 
-	eventCh, errCh := w.cli.Events(ctx, types.EventsOptions{Filters: f})
+	stream := w.cli.Events(ctx, client.EventsListOptions{Filters: f})
 
 	active := map[string]int64{} // containerID -> runID
 
@@ -87,9 +82,9 @@ func (w *DockerWatcher) watch(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case err := <-errCh:
+		case err := <-stream.Err:
 			return err
-		case ev := <-eventCh:
+		case ev := <-stream.Messages:
 			name := ev.Actor.Attributes["name"]
 			if !isActContainer(name) {
 				continue
